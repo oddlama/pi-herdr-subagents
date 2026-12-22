@@ -1,0 +1,27 @@
+{
+  "name": "pi-herdr-subagents",
+  "version": "0.1.0",
+  "description": "Supervise interactive Pi sessions in Herdr Core",
+  "keywords": [
+    "pi-package"
+  ],
+  "type": "module",
+  "files": [
+    "src",
+    "skills"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "skills": []
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts"
+  }
+}
