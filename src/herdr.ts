@@ -118,10 +118,20 @@ export class HcError extends Error {
   missing = false;
 }
 
-export async function hc<T>(args: string[], signal?: AbortSignal): Promise<T> {
+export async function selectModel(address: string, model: string, signal: AbortSignal) {
+  // Between two agents hc wraps text in <hc from=...>. A Pi slash command must arrive
+  // literally, not become a paid prompt. Keep draft protection and the same core socket.
+  const env = { ...process.env };
+  if (env.HC_TERMINAL_SOCKET) env.HC_SOCKET = env.HC_TERMINAL_SOCKET;
+  delete env.HC_TERMINAL_ID;
+  await hc(["send", "--json", "--", address, `/model ${model}`], signal, env);
+}
+
+export async function hc<T>(args: string[], signal?: AbortSignal, env = process.env): Promise<T> {
   let output: string;
   try {
     const result = await exec("hc", args, {
+      env,
       signal,
       timeout: args[0] === "send" ? 85_000 : 15_000,
       maxBuffer: 4 * 1024 * 1024,
