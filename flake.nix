@@ -94,7 +94,7 @@
             cp -r ${self} repo
             chmod -R u+w repo
             cd repo
-            ${self.formatter.${system}}/bin/treefmt --no-cache --fail-on-change --walk fs
+            ${self.formatter.${system}}/bin/treefmt --ci --walk filesystem
             touch $out
           '';
         }
