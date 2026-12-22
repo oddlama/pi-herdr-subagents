@@ -27,12 +27,12 @@ test("status words, tool calls, compactions and replay do not produce duplicate 
   assert.ok(!observe(c, terminal("working", 0)));
   assert.ok(!observe(c, terminal("idle", 1), { ...answer, stop: "aborted" }));
   assert.ok(!observe(c, terminal("done", 2), { ...answer, stop: "toolUse" }));
-  assert.equal(c.pending, undefined);
+  assert.equal(c.lastEvent, undefined);
   assert.ok(observe(c, terminal("done", 3), answer));
   assert.ok(!observe(c, terminal("done", 3), answer));
   assert.ok(!observe(c, terminal("done", 4), answer));
   assert.ok(observe(c, terminal("done", 5), { ...answer, id: "b", input: "human steering" }));
-  assert.match(String(c.pending && JSON.stringify(c.pending)), /human steering/);
+  assert.match(c.pending?.text ?? "", /human steering/);
 });
 
 test("permission dialogs, quota and process failure are distinct from a successful turn", () => {

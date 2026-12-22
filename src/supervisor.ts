@@ -105,25 +105,29 @@ export class Supervisor {
   }
 
   /** Collapse status + turn into a single authoritative get; also catches a child that finished before registration. */
-  private request(child: Child, delay = 50) {
+  private request(child: Child, retry = false) {
     const id = child.terminalId;
     if (this.lifetime.signal.aborted || this.refreshTimers.has(id) || child.state === "finished") return;
     this.refreshTimers.set(
       id,
-      setTimeout(() => {
-        this.refreshTimers.delete(id);
-        const previous = this.running.get(id) ?? Promise.resolve();
-        const next = previous
-          .then(() => this.refresh(child))
-          .catch((error) => {
-            this.warn(`Could not refresh ${id}: ${error}`);
-            this.request(child, 5000);
-          })
-          .finally(() => {
-            if (this.running.get(id) === next) this.running.delete(id);
-          });
-        this.running.set(id, next);
-      }, delay),
+      setTimeout(
+        () => {
+          this.refreshTimers.delete(id);
+          const previous = this.running.get(id) ?? Promise.resolve();
+          const next = previous
+            .then(() => this.refresh(child))
+            .catch((error) => {
+              this.warn(`Could not refresh ${id}: ${error}`);
+              // Retry a transient read once. Never poll a terminal whose ownership changed.
+              if (!retry && error instanceof HcError) this.request(child, true);
+            })
+            .finally(() => {
+              if (this.running.get(id) === next) this.running.delete(id);
+            });
+          this.running.set(id, next);
+        },
+        retry ? 1500 : 50,
+      ),
     );
   }
 
@@ -159,8 +163,10 @@ export class Supervisor {
       if (error instanceof HcError && error.missing) return this.finish(c, "removed");
       throw error;
     }
-    if (t.state === "finished")
-      return this.finish(c, t.reason ?? `code ${t.exit_code}`, this.killing.has(c.terminalId));
+    if (t.state === "finished") {
+      const code = t.exit_code == null ? "" : `, code ${t.exit_code}`;
+      return this.finish(c, `${t.reason ?? "unknown"}${code}`, this.killing.has(c.terminalId));
+    }
     const log = this.log(c);
     let last: Awaited<ReturnType<Transcript["last"]>>;
     if (t.status?.state === "done" || t.status?.state === "error") {
@@ -317,12 +323,15 @@ export class Supervisor {
     if (success && this.sending) this.registry.acknowledge(this.sending);
     this.sending = undefined;
     if (!this.registry.children.size) return;
-    if (this.registry.settings.held === success) this.registry.configure({ held: !success });
+    const held = !success;
+    if (this.registry.settings.held !== held) this.registry.configure({ held });
     this.render();
     this.schedule();
   }
 
   retry() {
+    // A provider can refuse to start a turn at all (e.g. missing credentials).
+    if (this.ctx.isIdle()) this.sending = undefined;
     if (this.registry.settings.held) this.registry.configure({ held: false });
     this.render();
     this.schedule();

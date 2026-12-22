@@ -128,10 +128,14 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
           assert.match(input, /investigate/);
           return quota(res);
         }
-        assert.equal(childStep, 3);
         assert.equal(model, "two");
-        assert.match(input, /continue now/);
-        return respond(res, "child recovered");
+        if (childStep === 3) {
+          assert.match(input, /continue now/);
+          return respond(res, "child recovered");
+        }
+        assert.equal(childStep, 4);
+        assert.match(input, /human steer/);
+        return respond(res, "pane reply");
       }
       parentStep++;
       const call = (tool: string, args: object) => respond(res, "", `subagent_${tool}`, args);
@@ -167,8 +171,12 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
           return respond(res, "parent resumed");
         case 10:
           assert.match(input, /child recovered/);
-          return call("stop", { id: child, mode: "kill" });
+          return respond(res, "ready for takeover");
         case 11:
+          assert.match(input, /Latest input in pane: human steer/);
+          assert.match(input, /pane reply/);
+          return call("stop", { id: child, mode: "kill" });
+        case 12:
           assert.match(input, /Terminal ended/);
           return respond(res, "integration complete");
         default:
@@ -241,10 +249,17 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     assert.equal(before.notify, false);
     await hc("send", parent, "/reload");
     await hc("send", parent, "/subagents retry");
+    await recorded(log, "ready for takeover", failure);
+    await hc("send", parent, "/subagents pause parser");
+    await recorded(log, '"paused":true', failure);
+    await hc("send", child, "human steer");
+    await recorded(log, "pane reply", failure);
+    assert.equal(parentStep, 10);
+    await hc("send", parent, "/subagents resume parser");
     await recorded(log, "integration complete", failure);
     assert.equal((await hc("get", child)).reason, "killed");
-    assert.equal(childStep, 3);
-    assert.equal(parentStep, 11);
+    assert.equal(childStep, 4);
+    assert.equal(parentStep, 12);
   } catch (error) {
     console.error(`Last request: parent ${parentStep}, child ${childStep}`);
     for (const id of [parent, child].filter(Boolean)) {

@@ -109,7 +109,10 @@ export class Transcript {
 
   private async update() {
     if (!this.path) {
-      const files = await readdir(this.dir, { withFileTypes: true });
+      const files = await readdir(this.dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return []; // Pi may still be starting or at the trust dialog.
+        throw error;
+      });
       const file = files.find((f) => f.isFile() && f.name.endsWith(`_${this.id}.jsonl`));
       if (!file) return;
       this.path = join(this.dir, file.name);
@@ -149,7 +152,7 @@ export class Transcript {
         else
           this.rows.push({
             id: `byte-${this.offset}`,
-            event: "oversize entry omitted",
+            event: `byte-${this.offset} oversize entry omitted`,
             offset: this.offset,
             length,
           });
@@ -174,6 +177,7 @@ export class Transcript {
       if (e.parentSession) this.forkTime = e.timestamp;
       return;
     }
+    // A fork copies its ancestor entries verbatim, including earlier completion messages.
     if (e.timestamp < this.forkTime) return;
     if (e.type === "model_change") this.model = `${e.provider}/${e.modelId}`;
     if (e.type === "custom" || e.message?.role === "system") return;
