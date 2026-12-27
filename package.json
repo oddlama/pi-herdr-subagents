@@ -19,6 +19,11 @@
     "subagents",
     "multi-agent",
     "swarm",
+    "megaswarm",
+    "agent-swarm",
+    "parallel-agents",
+    "agent-orchestration",
+    "task-delegation",
     "parallel",
     "orchestration",
     "worktrees"
