@@ -18,6 +18,7 @@
     "subagent",
     "subagents",
     "multi-agent",
+    "swarm",
     "parallel",
     "orchestration",
     "worktrees"
