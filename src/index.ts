@@ -183,25 +183,13 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     name: "subagent_list",
     label: "Herdr children",
     description:
-      "Cached status of this session’s children, including paused and finished terminals. No waiting.",
-    parameters: Type.Object({}),
-    async execute() {
-      return result(
-        [...active().registry.children.values()].map(
-          ({ terminalId, sessionId, name, model, cwd, state, turn, paused, pending, removed }) => ({
-            terminalId,
-            sessionId,
-            name,
-            model,
-            cwd,
-            state,
-            turn,
-            manual: !!paused,
-            removed,
-            pending: pending?.count,
-          }),
-        ),
-      );
+      "Cached children, one line each (default). Use full for JSON metadata or ids for terminal IDs only. Filter any mode with ids.",
+    parameters: Type.Object({
+      mode: Type.Optional(choices(["short", "full", "ids"])),
+      ids: Type.Optional(Type.Array(id)),
+    }),
+    async execute(_, { mode, ids }) {
+      return result(active().registry.list(mode, ids));
     },
   });
   pi.registerTool({

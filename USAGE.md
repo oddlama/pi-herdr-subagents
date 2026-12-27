@@ -40,7 +40,7 @@ The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt`, 
 | Tool | Arguments |
 | --- | --- |
 | `subagent_spawn` | `prompt`, optional `cwd`, `name`, `model`, `fork`, `allowSubagents`. Returns `{terminalId, sessionId}` without waiting for the first answer. |
-| `subagent_list` | Cached state of this branch's children, including finished sessions. |
+| `subagent_list` | One line per child, e.g. `t42 parser working`. `mode: "ids"` returns just terminal IDs. `mode: "full"` returns all cached metadata. Add `ids: ["t42", "docs"]` to filter any mode by terminal ID, Pi session ID or name. |
 | `subagent_inspect` | `id`, `view`: `events` (default; last 20, `limit` up to 100, or `after` an entry ID), `entry` with `entryId`, `last`, or `screen`. |
 | `subagent_send` | `id`, `message`: steer or start another turn, without waiting for completion. |
 | `subagent_control` | `id`, `action: "set_model"`, `model: "provider/id"`. Switch a stopped child, check the session's recorded model, then send a separate continuation. |

@@ -59,6 +59,41 @@ export class Registry {
     if (!child) throw new Error(`Not a child of this Pi session: ${id}`);
     return child;
   }
+  list(mode: "short" | "full" | "ids" = "short", ids?: string[]) {
+    const rows = ids ? [...new Set(ids.map((id) => this.find(id)))] : [...this.children.values()];
+    if (mode === "ids") return JSON.stringify(rows.map((c) => c.terminalId));
+    if (mode === "full") {
+      return rows.map(
+        ({ terminalId, sessionId, name, model, cwd, state, turn, paused, pending, removed }) => ({
+          terminalId,
+          sessionId,
+          name,
+          model,
+          cwd,
+          state,
+          turn,
+          manual: !!paused,
+          removed,
+          pending: pending?.count,
+        }),
+      );
+    }
+    return (
+      rows
+        .map((c) =>
+          [
+            c.terminalId,
+            c.name,
+            c.removed ? "closed" : c.state,
+            c.paused && "[manual]",
+            c.pending && `[${c.pending.count} pending]`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        )
+        .join("\n") || "[]"
+    );
+  }
   report() {
     if (this.settings.held) return;
     const keys = new Map<string, string>();

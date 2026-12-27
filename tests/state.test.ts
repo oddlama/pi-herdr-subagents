@@ -21,6 +21,43 @@ function terminal(state: NonNullable<Terminal["status"]>["state"], turn: number)
 }
 const answer = { id: "a", text: "result", stop: "stop", input: undefined };
 
+test("child listings stay compact unless full metadata is requested", () => {
+  const registry = new Registry("lead", [], () => {});
+  assert.equal(registry.list(), "[]");
+  registry.save({ ...child("t2"), state: "working" });
+  registry.save({
+    ...child("t3"),
+    state: "done",
+    paused: true,
+    pending: { key: "k", count: 2, text: "private preview" },
+  });
+  registry.save({ ...child("t4"), state: "finished", name: undefined, removed: true });
+
+  assert.equal(registry.list(), "t2 name-t2 working\nt3 name-t3 done [manual] [2 pending]\nt4 closed");
+  assert.equal(registry.list("ids"), '["t2","t3","t4"]');
+  assert.equal(registry.list("ids", ["pi-t3", "name-t2", "t3"]), '["t3","t2"]');
+  assert.equal(registry.list("short", ["t4"]), "t4 closed");
+  assert.deepEqual(registry.list("full", []), []);
+  assert.throws(() => registry.list("full", ["unknown"]), /Not a child/);
+
+  const all = registry.list("full");
+  assert.ok(Array.isArray(all));
+  assert.equal(all.length, 3);
+  assert.deepEqual(registry.list("full", ["t3", "pi-t2"]), [all[1], all[0]]);
+  assert.deepEqual(all[1], {
+    terminalId: "t3",
+    sessionId: "pi-t3",
+    name: "name-t3",
+    model: "dummy/one",
+    cwd: "/work",
+    state: "done",
+    turn: 0,
+    manual: true,
+    removed: undefined,
+    pending: 2,
+  });
+});
+
 test("status words, tool calls, compactions and replay do not produce duplicate wakes", () => {
   const c = child("t2");
   assert.ok(!observe(c, terminal("idle", 0)));
