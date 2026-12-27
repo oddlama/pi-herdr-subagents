@@ -12,8 +12,15 @@
   "keywords": [
     "pi-package",
     "pi-extension",
+    "pi-coding-agent",
     "herdr",
-    "subagents"
+    "herdr-core",
+    "subagent",
+    "subagents",
+    "multi-agent",
+    "parallel",
+    "orchestration",
+    "worktrees"
   ],
   "type": "module",
   "files": [
