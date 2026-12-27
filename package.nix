@@ -1,4 +1,5 @@
 {
+  lib,
   stdenvNoCC,
   nodejs_24,
   biome,
@@ -29,7 +30,8 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p $out
-    cp -r package.json src skills README.md USAGE.md $out/
+    cp -r package.json src skills README.md USAGE.md LICENSE $out/
     runHook postInstall
   '';
+  meta.license = lib.licenses.mit;
 }

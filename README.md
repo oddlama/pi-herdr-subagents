@@ -37,3 +37,7 @@ what the parent and its descendants spent separately.
 ## 🤖 LLM-ware
 
 Most of this extension was written by an LLM.
+
+## 📜 License
+
+Licensed under the [MIT license](LICENSE).
