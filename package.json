@@ -1,6 +1,6 @@
 {
   "name": "@oddlama/pi-herdr-subagents",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "Run interactive Pi subagents in Herdr. Supervise them from the parent session or take over any pane.",
   "repository": {
