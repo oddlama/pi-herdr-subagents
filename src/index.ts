@@ -42,7 +42,7 @@ async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
     return;
   }
   if (!op) {
-    const rows = [...registry.children.values()];
+    const rows = [...registry.children.values()].filter((c) => !c.removed);
     if (!rows.length) return ctx.ui.notify("No Herdr children in this session.", "info");
     const choice = await ctx.ui.select(
       "Herdr subagents",
@@ -54,8 +54,16 @@ async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
     id = choice.split(" ")[0];
     const child = registry.find(id);
     const actions = ["events", "last", "screen"];
-    if (child.state !== "finished")
-      actions.push(child.paused ? "resume" : "pause", "send", "model", "interrupt", "kill");
+    if (child.state !== "finished") {
+      actions.push(child.paused ? "resume" : "pause", "send", "model");
+      if (child.state === "working") actions.push("interrupt");
+    }
+    if (
+      ["done", "error", "usage_limit", "finished"].includes(child.state) ||
+      (child.state === "idle" && child.turn > 0)
+    )
+      actions.push("close");
+    else actions.push("kill");
     const action = await ctx.ui.select(`${id} · ${child.model} · ${child.sessionId}`, actions);
     if (!action) return;
     op = action;
@@ -68,8 +76,14 @@ async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
   } else if (op === "events" || op === "last" || op === "screen") {
     const data = await s.inspect(id, { view: op });
     ctx.ui.notify(typeof data === "string" ? data : JSON.stringify(data, null, 2), "info");
-  } else if (op === "send" || op === "model" || op === "interrupt" || op === "kill") {
-    if (op === "kill" && !(await ctx.ui.confirm("End this child?", id))) return;
+  } else if (op === "send" || op === "model" || op === "interrupt" || op === "kill" || op === "close") {
+    if (op === "kill" && !(await ctx.ui.confirm("Force termination, including dependent terminals?", id)))
+      return;
+    if (
+      op === "close" &&
+      !(await ctx.ui.confirm("Close and remove this terminal? The Pi session is retained.", id))
+    )
+      return;
     const text =
       op === "send"
         ? await ctx.ui.editor(`Message to ${id}`)
@@ -118,7 +132,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
   pi.on("agent_settled", (e) => current?.settled(success && !e.aborted));
   pi.registerCommand("subagents", {
     description:
-      "Manage Herdr children: [pause|resume|send|model|interrupt|kill|events|last|screen ID] or [widget|retry]",
+      "Manage Herdr children: [pause|resume|send|model|interrupt|close|kill|events|last|screen ID] or [widget|retry]",
     async handler(args, ctx) {
       try {
         await command(active(), ctx, args);
@@ -168,7 +182,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     async execute() {
       return result(
         [...active().registry.children.values()].map(
-          ({ terminalId, sessionId, name, model, cwd, state, turn, paused, pending }) => ({
+          ({ terminalId, sessionId, name, model, cwd, state, turn, paused, pending, removed }) => ({
             terminalId,
             sessionId,
             name,
@@ -177,6 +191,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
             state,
             turn,
             manual: !!paused,
+            removed,
             pending: pending?.count,
           }),
         ),
@@ -213,8 +228,8 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     name: "subagent_stop",
     label: "Stop Herdr child",
     description:
-      "Interrupt a working turn (keeps session open) or explicitly kill the terminal. Do not kill on turn completion alone.",
-    parameters: Type.Object({ id, mode: choices(["interrupt", "kill"]) }),
+      "Interrupt keeps Pi open. Close gracefully exits a stopped child and removes its terminal after acceptance, or removes an exited terminal. Kill forcibly ends a live child and its dependents, retaining the terminal. Never stop solely because a turn completed.",
+    parameters: Type.Object({ id, mode: choices(["interrupt", "close", "kill"]) }),
     async execute(_, params, signal) {
       return result(await active().control(params.id, params.mode, undefined, signal));
     },

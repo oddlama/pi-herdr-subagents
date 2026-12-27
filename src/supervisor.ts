@@ -1,9 +1,19 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { HcError, hc, type Launch, launch, owns, selectModel, type Terminal, watch } from "./herdr.ts";
+import {
+  canClose,
+  HcError,
+  hc,
+  type Launch,
+  launch,
+  owns,
+  sendCommand,
+  type Terminal,
+  watch,
+} from "./herdr.ts";
 import { type Child, observe, REPORT, Registry, recordNotice, STATE } from "./state.ts";
 import { clip, Transcript } from "./transcript.ts";
 
-export type Action = "send" | "interrupt" | "kill" | "set_model";
+export type Action = "send" | "interrupt" | "close" | "kill" | "set_model";
 export interface Inspection {
   view?: "events" | "last" | "entry" | "screen";
   limit?: number;
@@ -23,7 +33,7 @@ export class Supervisor {
   private running = new Map<string, Promise<void>>();
   private logs = new Map<string, Transcript>();
   private actions = new Map<string, AbortController>();
-  private killing = new Set<string>();
+  private ending = new Set<string>();
   private batch?: ReturnType<typeof setTimeout>;
   private sending?: Map<string, string>;
   private dialog = false;
@@ -155,7 +165,7 @@ export class Supervisor {
 
   private async refresh(c: Child) {
     const signal = this.lifetime.signal;
-    if (signal.aborted || c.state === "finished" || this.killing.has(c.terminalId)) return;
+    if (signal.aborted || c.state === "finished" || this.ending.has(c.terminalId)) return;
     let t: Terminal;
     try {
       t = await this.get(c, signal);
@@ -163,9 +173,10 @@ export class Supervisor {
       if (error instanceof HcError && error.missing) return this.finish(c, "removed");
       throw error;
     }
+    if (this.ending.has(c.terminalId)) return;
     if (t.state === "finished") {
       const code = t.exit_code == null ? "" : `, code ${t.exit_code}`;
-      return this.finish(c, `${t.reason ?? "unknown"}${code}`, this.killing.has(c.terminalId));
+      return this.finish(c, `${t.reason ?? "unknown"}${code}`);
     }
     const log = this.log(c);
     let last: Awaited<ReturnType<Transcript["last"]>>;
@@ -177,7 +188,7 @@ export class Supervisor {
         this.warn(`No preview for ${c.terminalId}: ${error}`);
       }
     }
-    if (signal.aborted || this.killing.has(c.terminalId) || !this.live().includes(c)) return;
+    if (signal.aborted || this.ending.has(c.terminalId) || !this.live().includes(c)) return;
     if (log.model) c.model = log.model;
     if (observe(c, t, last)) {
       this.registry.save(c);
@@ -210,13 +221,53 @@ export class Supervisor {
     return signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
   }
 
+  private async end(child: Child, terminal: Terminal, action: "close" | "kill", signal: AbortSignal) {
+    const id = child.terminalId;
+    this.ending.add(id);
+    try {
+      if (action === "kill") {
+        await hc(["kill", "--json", id], signal);
+        this.finish(child, "killed", true);
+        return "Terminal ended; session and worktree retained.";
+      }
+      if (!canClose(terminal))
+        throw new Error(
+          `${id} is not settled. Close only stopped children; kill explicitly to force termination.`,
+        );
+      if (terminal.state === "live") {
+        // Herdr ends dependent terminals when their parent exits, even if it is idle.
+        const { terminals } = await hc<{ terminals: { address: string }[] }>(
+          ["ls", "--json", "--label", `pi.owner=${child.sessionId}`],
+          signal,
+        );
+        if (terminals.length) throw new Error(`${id} still supervises live children. Close them first.`);
+        await sendCommand(id, "/quit", signal);
+        const after = await this.get(child, signal);
+        if (after.state !== "finished")
+          throw new Error(`${id} did not exit. Inspect the pane; no force applied.`);
+      }
+      this.finish(child, "closed", true);
+      await hc(["rm", "--json", id], signal);
+      signal.throwIfAborted();
+      child.removed = true;
+      child.pending = undefined;
+      this.registry.save(child);
+      this.render();
+      return "Terminal closed and removed; session and worktree retained.";
+    } finally {
+      this.ending.delete(id);
+    }
+  }
+
   async control(id: string, action: Action, value?: string, signal?: AbortSignal, manual = false) {
     const child = this.registry.find(id);
     const address = child.terminalId;
     if (child.paused && !manual) throw new Error(`${address} is under manual control. Observe only.`);
-    if (child.state === "finished") throw new Error(`${address} has exited.`);
+    if (child.removed) throw new Error(`${address} has been removed.`);
+    if (child.state === "finished" && action !== "close") throw new Error(`${address} has exited.`);
     const busy = this.actions.get(address);
-    if (busy && action !== "kill") throw new Error(`${address} has a control operation in progress.`);
+    if (busy && (action !== "kill" || this.ending.has(address)))
+      throw new Error(`${address} has a control operation in progress.`);
     busy?.abort();
     const controller = new AbortController();
     this.actions.set(address, controller);
@@ -224,17 +275,9 @@ export class Supervisor {
     try {
       const t = await this.get(child, cancel);
       cancel.throwIfAborted();
+      if (action === "close") return await this.end(child, t, action, cancel);
       if (t.state !== "live") throw new Error(`${address} has exited.`);
-      if (action === "kill") {
-        this.killing.add(address);
-        try {
-          await hc(["kill", "--json", address], cancel);
-          this.finish(child, "killed", true);
-          return "Terminal ended; session and worktree retained.";
-        } finally {
-          this.killing.delete(address);
-        }
-      }
+      if (action === "kill") return await this.end(child, t, action, cancel);
       const state = t.status?.state;
       if (!state || state === "blocked" || t.status?.app !== "pi")
         throw new Error(`${address} is blocked or not ready. Inspect screen; do not bypass dialogs.`);
@@ -247,7 +290,7 @@ export class Supervisor {
         if (state === "working") throw new Error("Interrupt the active turn before changing models.");
         if (!/^[a-zA-Z0-9._-]+\/[^\s\p{Cc}]+$/u.test(value))
           throw new Error("Use an exact provider/model-id.");
-        await selectModel(address, value, cancel);
+        await sendCommand(address, `/model ${value}`, cancel);
         const log = this.log(child);
         await log.refresh();
         cancel.throwIfAborted();

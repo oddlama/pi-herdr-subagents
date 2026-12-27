@@ -24,13 +24,15 @@ Open any child terminal in Herdr App or use `hc attach t42`. You're using the sa
 
 | Parent command | Effect |
 | --- | --- |
-| `/subagents` | Choose a child, inspect it, send a message, switch models, interrupt or kill it. No model request needed. |
-| `/subagents pause parser` | Hold this child's reports and prevent new model-driven sends, model switches, interrupts and kills. Doesn't interrupt the child or recall already submitted input. |
+| `/subagents` | Choose a child, inspect it, send a message, switch models, interrupt, close or force-kill it. No model request needed. |
+| `/subagents pause parser` | Hold this child's reports and prevent new model-driven sends, model switches, interrupts, closes and kills. Doesn't interrupt the child or recall already submitted input. |
 | `/subagents resume parser` | Return control and deliver any pending report. |
+| `/subagents close parser` | Gracefully quit a stopped Pi and remove its Herdr terminal, or remove an already exited terminal. Keep its saved session and worktree. |
+| `/subagents kill parser` | Force termination, including dependent terminals. Retain the finished terminal until `close`. |
 | `/subagents widget` | Toggle the compact status display above the editor. |
 | `/subagents retry` | Release a held inbox, e.g. after a quota reset. May start a parent turn. |
 
-The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt` and `kill` followed by a child ID or name. The parent can read a paused child's activity. Don't repurpose a managed terminal with `/new` or `/resume`: terminal control addresses the original pane, transcript inspection addresses the original Pi session. End it and start another instead.
+The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt`, `close` and `kill` followed by a child ID or name. The parent can read a paused child's activity. Don't repurpose a managed terminal with `/new` or `/resume`: terminal control addresses the original pane, transcript inspection addresses the original Pi session. End it and start another instead.
 
 ## Model tools
 
@@ -41,7 +43,7 @@ The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt` a
 | `subagent_inspect` | `id`, `view`: `events` (default; last 20, `limit` up to 100, or `after` an entry ID), `entry` with `entryId`, `last`, or `screen`. |
 | `subagent_send` | `id`, `message`: steer or start another turn, without waiting for completion. |
 | `subagent_control` | `id`, `action: "set_model"`, `model: "provider/id"`. Switch a stopped child, check the session's recorded model, then send a separate continuation. |
-| `subagent_stop` | `id`, `mode`: `interrupt` stops work without closing Pi; `kill` ends the terminal, retaining its transcript and files. |
+| `subagent_stop` | `id`, `mode`: `interrupt` stops the current turn; `close` sends `/quit` to settled Pi, verifies exit and runs `hc rm`; `kill` forcibly ends a live child. Close refuses working, blocked or starting agents and supervisors with live children. No automatic force fallback. |
 
 `id` accepts an owned Herdr address, full Pi session ID or name. Names must be unique among live Herdr terminals. Use IDs when reusing names. `cwd` defaults to the parent's working directory; relative paths resolve there. `model` defaults to the parent's currently selected provider/model. A fresh conversation is the default. `fork: true` requires a saved parent; Pi forks its on-disk conversation at launch, which can include a still-pending tool call.
 

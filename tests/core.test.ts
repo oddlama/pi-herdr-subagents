@@ -3,7 +3,7 @@ import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { launchArgs, owns, textMessage } from "../src/herdr.ts";
+import { canClose, launchArgs, owns, type Terminal, textMessage } from "../src/herdr.ts";
 import { Transcript, usageLimit } from "../src/transcript.ts";
 
 const parent = { owner: "lead", terminal: "t2", agentDir: "/agent", cwd: "/src", model: "provider/default" };
@@ -45,6 +45,17 @@ test("isolated interactive argv by default, prompt never interpolated into a she
   assert.ok(!fork.args.includes("--exclude-tools"));
   assert.equal(textMessage(" /quit"), "Task:\n /quit");
   assert.throws(() => textMessage("   "));
+});
+
+test("close is for settled Pi turns or exited terminals, never startup, work or approval prompts", () => {
+  const t: Terminal = { address: "t3", state: "live", labels: {}, parent: "t2", turn: 1 };
+  for (const state of ["working", "blocked", "done", "idle", "error"] as const) {
+    assert.equal(canClose({ ...t, status: { app: "pi", state } }), !["working", "blocked"].includes(state));
+  }
+  assert.ok(!canClose({ ...t, turn: 0, status: { state: "idle", app: "pi" } }));
+  assert.ok(!canClose({ ...t, status: { state: "done", app: "other" } }));
+  assert.ok(!canClose(t));
+  assert.ok(canClose({ ...t, state: "finished" }));
 });
 
 test("addresses alone never confer ownership", () => {

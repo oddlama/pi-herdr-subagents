@@ -8,6 +8,7 @@ export interface Child extends Registration {
   state: string;
   turn: number;
   paused?: boolean;
+  removed?: boolean;
   lastAnswer?: string;
   lastEvent?: string;
   pending?: { key: string; text: string; count: number };

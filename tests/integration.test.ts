@@ -68,7 +68,7 @@ async function recorded(dir: string, marker: string, failure: Promise<never>) {
   }
 }
 
-test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, change model, continue and kill", {
+test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, change model, continue and close", {
   timeout: 60000,
 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), "pi-hc-"));
@@ -175,9 +175,9 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
         case 11:
           assert.match(input, /Latest input in pane: human steer/);
           assert.match(input, /pane reply/);
-          return call("stop", { id: child, mode: "kill" });
+          return call("stop", { id: child, mode: "close" });
         case 12:
-          assert.match(input, /Terminal ended/);
+          assert.match(input, /Terminal closed and removed/);
           return respond(res, "integration complete");
         default:
           throw new Error(`Unexpected wake: ${input}`);
@@ -257,14 +257,14 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     assert.equal(parentStep, 10);
     await hc("send", parent, "/subagents resume parser");
     await recorded(log, "integration complete", failure);
-    assert.equal((await hc("get", child)).reason, "killed");
+    await assert.rejects(hc("get", child), { code: 3 });
     assert.equal(childStep, 4);
     assert.equal(parentStep, 12);
   } catch (error) {
     console.error(`Last request: parent ${parentStep}, child ${childStep}`);
     for (const id of [parent, child].filter(Boolean)) {
-      const screen = await hc("read", "--json", id);
-      console.error(screen.text.replace(/\s+/g, " ").slice(-1800));
+      const screen = await hc("read", "--json", id).catch(() => undefined);
+      if (screen) console.error(screen.text.replace(/\s+/g, " ").slice(-1800));
     }
     throw error;
   }

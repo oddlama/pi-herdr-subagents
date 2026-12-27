@@ -118,13 +118,24 @@ export class HcError extends Error {
   missing = false;
 }
 
-export async function selectModel(address: string, model: string, signal: AbortSignal) {
+export function canClose(t: Terminal) {
+  if (t.state === "finished") return true;
+  if (t.status?.app !== "pi") return false;
+  // Startup idle precedes delivery of the launch prompt; it is not a stopped turn.
+  return t.status.state === "done" || t.status.state === "error" || (t.status.state === "idle" && t.turn > 0);
+}
+
+export async function sendCommand(
+  address: string,
+  command: "/quit" | `/model ${string}`,
+  signal: AbortSignal,
+) {
   // Between two agents hc wraps text in <hc from=...>. A Pi slash command must arrive
   // literally, not become a paid prompt. Keep draft protection and the same core socket.
   const env = { ...process.env };
   if (env.HC_TERMINAL_SOCKET) env.HC_SOCKET = env.HC_TERMINAL_SOCKET;
   delete env.HC_TERMINAL_ID;
-  await hc(["send", "--json", "--", address, `/model ${model}`], signal, env);
+  await hc(["send", "--json", "--", address, command], signal, env);
 }
 
 export async function hc<T>(args: string[], signal?: AbortSignal, env = process.env): Promise<T> {
