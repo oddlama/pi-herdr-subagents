@@ -24,10 +24,14 @@ Then ask Pi:
 
 Or go for a megaswarm:
 
-> Use up to 50 agents to migrate the whole workspace to v2 of the parser
-> API. Split the work by crate and give each agent its own worktree.
-> Review and merge their patches, then run the full test suite and fix
-> any regressions.
+> Use up to 50 agents to migrate the workspace to v2 of the parser API.
+> Split the work however you like. Agents can write code or review it.
+
+Or try several approaches to the same problem:
+
+> Use 20 agents to fix these five bugs. Assign four agents to each bug
+> and have them work independently. Compare their fixes and combine the
+> best parts into one patch per bug.
 
 **A reply doesn't close the pane.** Use `/subagents` in the parent to
 manage the children, or address one by name:
