@@ -22,6 +22,13 @@ Then ask Pi:
 > Give the parser and the formatter to separate agents. Use a Git worktree
 > for each, review both diffs and ask for fixes. Leave the panes open for me.
 
+Or go for a megaswarm:
+
+> Use up to 50 agents to migrate the whole workspace to v2 of the parser
+> API. Split the work by crate and give each agent its own worktree.
+> Review and merge their patches, then run the full test suite and fix
+> any regressions.
+
 **A reply doesn't close the pane.** Use `/subagents` in the parent to
 manage the children, or address one by name:
 
