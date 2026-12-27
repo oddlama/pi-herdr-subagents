@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, watch, writeFile } from "node:fs
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -35,6 +35,14 @@ function respond(res: ServerResponse, text: string, tool?: string, args?: object
       created: Math.floor(Date.now() / 1000),
       model: "mock",
       choices: [{ index: 0, delta: part, finish_reason }],
+      usage: finish_reason
+        ? {
+            prompt_tokens: 16,
+            completion_tokens: 4,
+            total_tokens: 20,
+            prompt_tokens_details: { cached_tokens: 2, cache_write_tokens: 3 },
+          }
+        : undefined,
     };
     res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   }
@@ -68,9 +76,18 @@ async function recorded(dir: string, marker: string, failure: Promise<never>) {
   }
 }
 
-test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, change model, continue and close", {
-  timeout: 60000,
-}, async (t) => {
+interface Request {
+  res: ServerResponse;
+  input: string;
+  model: string;
+  messages: { content: string }[];
+  tools: unknown;
+  isParent: boolean;
+  work: string;
+  call: (tool: string, args: object) => void;
+}
+
+async function startPi(t: TestContext, reply: (request: Request) => void) {
   const home = await mkdtemp(join(tmpdir(), "pi-hc-"));
   const profile = join(home, "agent");
   const log = join(home, "parent-log");
@@ -99,10 +116,6 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     const r = await exec("hc", args, { cwd: home, env, timeout: 12000 });
     return JSON.parse(r.stdout);
   };
-  let parentStep = 0;
-  let childStep = 0;
-  let child = "";
-  let parent = "";
   const { promise: failure, reject } = Promise.withResolvers<never>();
   failure.catch(() => {});
   const server = createServer(async (req, res) => {
@@ -114,6 +127,89 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
       const isParent = tools?.some(
         (tool: { function: { name: string } }) => tool.function.name === "subagent_spawn",
       );
+      const call = (tool: string, args: object) => respond(res, "", `subagent_${tool}`, args);
+      reply({ res, input, model, messages, tools, isParent, work, call });
+    } catch (error) {
+      reject(error);
+      res.end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  let started = false;
+  t.after(async () => {
+    try {
+      if (started) await hc("server", "stop");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const dummy = {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    apiKey: "mock",
+    api: "openai-completions",
+    models: ["one", "two"].map((id) => ({
+      id,
+      cost: { input: 1000, output: 1000, cacheRead: 1000, cacheWrite: 1000 },
+    })),
+  };
+  await writeFile(join(profile, "models.json"), JSON.stringify({ providers: { dummy } }));
+  await writeFile(
+    join(profile, "settings.json"),
+    JSON.stringify({
+      packages: [process.cwd()],
+      defaultProjectTrust: "never",
+      retry: { enabled: false },
+      cacheWarming: "off",
+    }),
+  );
+  await hc("server", "start");
+  started = true;
+  const { address: parent } = await hc(
+    "run",
+    "--bg",
+    "--json",
+    "--",
+    "pi",
+    "--offline",
+    "--agent-dir",
+    profile,
+    "--session-id",
+    "lead",
+    "--session-dir",
+    log,
+    "--model",
+    "dummy/one",
+    "--",
+    "parent request",
+  );
+  const waitFor = (marker: string) => recorded(log, marker, failure);
+  const charges = async () => {
+    const name = (await readdir(log)).find((name) => name.endsWith(".jsonl"));
+    assert.ok(name);
+    const data = await readFile(join(log, name), "utf8");
+    return data
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((e) => e.type === "usage" && e.kind === "subagent");
+  };
+  return { hc, work, parent, waitFor, charges };
+}
+
+test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, change model, continue and close", {
+  timeout: 60000,
+}, async (t) => {
+  let parentStep = 0;
+  let childStep = 0;
+  let child = "";
+  const { hc, work, parent, waitFor, charges } = await startPi(
+    t,
+    ({ isParent, messages, tools, input, model, res, work, call }) => {
       if (!isParent) {
         childStep++;
         assert.doesNotMatch(JSON.stringify(tools ?? []), /subagent_/);
@@ -138,14 +234,13 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
         return respond(res, "pane reply");
       }
       parentStep++;
-      const call = (tool: string, args: object) => respond(res, "", `subagent_${tool}`, args);
       switch (parentStep) {
         case 1:
           assert.match(JSON.stringify(messages[0]), /herdr-subagents\/SKILL.md/);
           return call("spawn", { name: "parser", prompt: "child assignment", fork: true, cwd: work });
         case 2:
           assert.match(input, /terminalId/);
-          child = JSON.parse(messages.at(-1).content).terminalId;
+          child = JSON.parse(messages[messages.length - 1].content).terminalId;
           return respond(res, "parent resting");
         case 3:
           assert.match(input, /child ready/);
@@ -182,65 +277,10 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
         default:
           throw new Error(`Unexpected wake: ${input}`);
       }
-    } catch (error) {
-      reject(error);
-      res.end();
-    }
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  let started = false;
-  t.after(async () => {
-    try {
-      if (started) await hc("server", "stop");
-    } finally {
-      server.closeAllConnections();
-      server.close();
-      await rm(home, { recursive: true, force: true });
-    }
-  });
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  const dummy = {
-    baseUrl: `http://127.0.0.1:${address.port}/v1`,
-    apiKey: "mock",
-    api: "openai-completions",
-    models: [{ id: "one" }, { id: "two" }],
-  };
-  await writeFile(join(profile, "models.json"), JSON.stringify({ providers: { dummy } }));
-  await writeFile(
-    join(profile, "settings.json"),
-    JSON.stringify({
-      packages: [process.cwd()],
-      defaultProjectTrust: "never",
-      retry: { enabled: false },
-      cacheWarming: "off",
-    }),
+    },
   );
-  await hc("server", "start");
-  started = true;
   try {
-    parent = (
-      await hc(
-        "run",
-        "--bg",
-        "--json",
-        "--",
-        "pi",
-        "--offline",
-        "--agent-dir",
-        profile,
-        "--session-id",
-        "lead",
-        "--session-dir",
-        log,
-        "--model",
-        "dummy/one",
-        "--",
-        "parent request",
-      )
-    ).address;
-    await recorded(log, '"held":true', failure);
+    await waitFor('"held":true');
     assert.equal(parentStep, 6);
     const before = await hc("get", child);
     assert.equal(before.state, "live");
@@ -249,15 +289,22 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     assert.equal(before.notify, false);
     await hc("send", parent, "/reload");
     await hc("send", parent, "/subagents retry");
-    await recorded(log, "ready for takeover", failure);
+    await waitFor("ready for takeover");
     await hc("send", parent, "/subagents pause parser");
-    await recorded(log, '"paused":true', failure);
+    await waitFor('"paused":true');
     await hc("send", child, "human steer");
-    await recorded(log, "pane reply", failure);
+    await waitFor("pane reply");
     assert.equal(parentStep, 10);
     await hc("send", parent, "/subagents resume parser");
-    await recorded(log, "integration complete", failure);
+    await waitFor("integration complete");
     await assert.rejects(hc("get", child), { code: 3 });
+    const records = await charges();
+    assert.equal(records.length, 3); // no inherited history, zero-usage errors or duplicate imports on reload
+    assert.equal(new Set(records.map((e) => e.note)).size, 3);
+    for (const { usage } of records) {
+      assert.deepEqual([usage.input, usage.output, usage.cacheRead, usage.cacheWrite], [11, 4, 2, 3]);
+      assert.equal(usage.cost.total, 0.02);
+    }
     assert.equal(childStep, 4);
     assert.equal(parentStep, 12);
   } catch (error) {
@@ -268,4 +315,84 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     }
     throw error;
   }
+});
+
+test("native session totals include a paused grandchild exactly once, even after closing both panes", {
+  timeout: 60000,
+}, async (t) => {
+  let root = 0,
+    middle = 0;
+  const leaf = Promise.withResolvers<ServerResponse>();
+  const { hc, parent, waitFor, charges } = await startPi(t, ({ isParent, model, input, res, call }) => {
+    if (!isParent) {
+      assert.match(input, /leaf assignment/);
+      return leaf.resolve(res);
+    }
+    if (model === "two") {
+      switch (++middle) {
+        case 1:
+          return call("spawn", { name: "worker", prompt: "leaf assignment", fork: true });
+        case 2:
+          assert.match(input, /terminalId/);
+          return respond(res, "nested launched");
+        case 3:
+          assert.match(input, /leaf done/);
+          return call("stop", { id: "worker", mode: "kill" });
+        case 4:
+          assert.match(input, /Terminal ended/);
+          return call("stop", { id: "worker", mode: "close" });
+        case 5:
+          assert.match(input, /closed and removed/);
+          return respond(res, "supervision complete");
+      }
+    } else {
+      switch (++root) {
+        case 1:
+          return call("spawn", {
+            name: "middle",
+            prompt: "delegate",
+            model: "dummy/two",
+            allowSubagents: true,
+            fork: true,
+          });
+        case 2:
+          assert.match(input, /terminalId/);
+          return respond(res, "root resting");
+        case 3:
+          assert.match(input, /nested launched/);
+          return call("stop", { id: "middle", mode: "close" });
+        case 4:
+          assert.match(input, /still supervises live children/);
+          return respond(res, "waiting for leaf");
+        case 5:
+          assert.match(input, /supervision complete/);
+          return call("stop", { id: "middle", mode: "close" });
+        case 6:
+          assert.match(input, /closed and removed/);
+          return respond(res, "nested complete");
+      }
+    }
+    throw new Error(`Unexpected turn: ${model} ${input}`);
+  });
+  await waitFor("waiting for leaf");
+  await hc("send", "middle", "/subagents pause worker");
+  const worker = await hc("get", "worker");
+  const note = `herdr:${worker.labels["pi.child"]}:`;
+  respond(await leaf.promise, "leaf done");
+  // Neither supervisor receives a new prompt while worker is paused, but its bill still propagates.
+  await waitFor(note);
+  assert.equal(root, 4);
+  assert.equal(middle, 2);
+  await hc("send", "middle", "/subagents resume worker");
+  await waitFor("nested complete");
+  const records = await charges();
+  assert.equal(records.length, 6);
+  assert.equal(records.filter((e) => e.note.startsWith(note)).length, 1);
+  await hc("send", parent, "/session");
+  await hc("send", parent, "/subagents usage");
+  const screen = (await hc("read", "--json", parent)).text.replace(/\s+/g, " ");
+  assert.match(screen, /Total: 240/);
+  assert.match(screen, /Total: \$0\.240/);
+  assert.match(screen, /Descendants: \$0\.12000/);
+  assert.match(screen, /Combined: \$0\.24000 · 240 tokens/);
 });

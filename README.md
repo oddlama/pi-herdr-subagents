@@ -29,6 +29,7 @@ Open any child terminal in Herdr App or use `hc attach t42`. You're using the sa
 | `/subagents resume parser` | Return control and deliver any pending report. |
 | `/subagents close parser` | Gracefully quit a stopped Pi and remove its Herdr terminal, or remove an already exited terminal. Keep its saved session and worktree. |
 | `/subagents kill parser` | Force termination, including dependent terminals. Retain the finished terminal until `close`. |
+| `/subagents usage` | Show separate parent, descendant and combined cost and token totals, without a model request. |
 | `/subagents widget` | Toggle the compact status display above the editor. |
 | `/subagents retry` | Release a held inbox, e.g. after a quota reset. May start a parent turn. |
 
@@ -46,6 +47,14 @@ The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt`, 
 | `subagent_stop` | `id`, `mode`: `interrupt` stops the current turn; `close` sends `/quit` to settled Pi, verifies exit and runs `hc rm`; `kill` forcibly ends a live child. Close refuses working, blocked or starting agents and supervisors with live children. No automatic force fallback. |
 
 `id` accepts an owned Herdr address, full Pi session ID or name. Names must be unique among live Herdr terminals. Use IDs when reusing names. `cwd` defaults to the parent's working directory; relative paths resolve there. `model` defaults to the parent's currently selected provider/model. A fresh conversation is the default. `fork: true` requires a saved parent; Pi forks its on-disk conversation at launch, which can include a still-pending tool call.
+
+## Usage and cost
+
+Pi's **footer and `/session` include all descendants**. Use `/subagents usage` for the split. It shows input, output, cache reads and cache writes separately. These four buckets sum to the total; Pi's `/session` groups cache activity under Input. Context-window fill still refers only to the current conversation.
+
+Each supervisor follows its direct children's saved JSONL files, including while they are paused. It records usage with Pi's `appendUsage` API, not as messages or tool results. The source session and entry ID travel with each charge, so a grandchild's work rolls up once through every level. The extension skips inherited fork history, checks receipts across all branches on reload, and reconciles unforwarded charges on exit. Closing a pane does not subtract its usage. Billing updates never wake the model.
+
+The numbers reflect what Pi recorded, including tool calls with usage, summaries and cache warming. Provider-reported costs are preserved when available; otherwise Pi uses its configured prices. Unreported usage, missing transcripts and skipped oversized records cannot be recovered. Don't sum a parent's totals with its children's totals a second time in external reports.
 
 ## Supervision and recovery
 

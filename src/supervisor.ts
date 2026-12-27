@@ -11,7 +11,8 @@ import {
   watch,
 } from "./herdr.ts";
 import { type Child, observe, REPORT, Registry, recordNotice, STATE } from "./state.ts";
-import { clip, Transcript } from "./transcript.ts";
+import { clip, type Transcript } from "./transcript.ts";
+import { UsageLedger, usageSummary } from "./usage.ts";
 
 export type Action = "send" | "interrupt" | "close" | "kill" | "set_model";
 export interface Inspection {
@@ -32,6 +33,7 @@ export class Supervisor {
   private refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = new Map<string, Promise<void>>();
   private logs = new Map<string, Transcript>();
+  private usage: UsageLedger;
   private actions = new Map<string, AbortController>();
   private ending = new Set<string>();
   private batch?: ReturnType<typeof setTimeout>;
@@ -46,6 +48,14 @@ export class Supervisor {
     this.registry = new Registry(ctx.sessionManager.getSessionId(), ctx.sessionManager.getBranch(), (data) =>
       pi.appendEntry(STATE, data),
     );
+    this.usage = new UsageLedger(
+      ctx.sessionManager.getEntries(),
+      (record) => pi.appendUsage(record),
+      this.lifetime.signal,
+    );
+    for (const child of this.registry.children.values()) {
+      if (child.state === "finished" && !child.usageFinalized) void this.finalizeUsage(child);
+    }
     this.subscribe();
     this.render();
     this.schedule();
@@ -53,6 +63,7 @@ export class Supervisor {
 
   close() {
     this.lifetime.abort();
+    for (const log of this.logs.values()) log.unfollow();
     this.unwatch?.();
     for (const timer of this.refreshTimers.values()) clearTimeout(timer);
     clearTimeout(this.batch);
@@ -83,7 +94,7 @@ export class Supervisor {
   private log(child: Child) {
     let log = this.logs.get(child.sessionId);
     if (!log) {
-      log = new Transcript(child.sessionDir, child.sessionId);
+      log = this.usage.open(child, (id) => this.ctx.sessionManager.getEntry(id));
       this.logs.set(child.sessionId, log);
     }
     return log;
@@ -141,6 +152,25 @@ export class Supervisor {
     );
   }
 
+  async usageOverview() {
+    await Promise.all(this.live().map((c) => this.log(c).refresh()));
+    this.lifetime.signal.throwIfAborted();
+    return usageSummary(this.ctx.sessionManager.getEntries());
+  }
+
+  private async finalizeUsage(c: Child) {
+    try {
+      await this.usage.finalize(c, this.log(c));
+      if (this.lifetime.signal.aborted) return;
+      c.usageFinalized = true;
+      this.registry.save(c);
+    } catch (error) {
+      this.warn(`Could not finalize usage for ${c.terminalId}: ${error}`);
+    } finally {
+      this.logs.delete(c.sessionId);
+    }
+  }
+
   private async get(c: Child, signal: AbortSignal) {
     const t = await hc<Terminal>(["get", "--json", c.terminalId], signal);
     if (!owns(this.registry.owner, c, t))
@@ -154,13 +184,13 @@ export class Supervisor {
     if (expected) c.pending = undefined;
     else recordNotice(c, "exit", `terminal exited: ${reason}. Check work before resuming.`);
     this.registry.save(c);
-    this.logs.delete(c.sessionId);
     if (!this.live().length) {
       this.unwatch?.();
       this.unwatch = undefined;
     }
     this.render();
     this.schedule();
+    return this.finalizeUsage(c);
   }
 
   private async refresh(c: Child) {
@@ -173,20 +203,19 @@ export class Supervisor {
       if (error instanceof HcError && error.missing) return this.finish(c, "removed");
       throw error;
     }
-    if (this.ending.has(c.terminalId)) return;
+    if (signal.aborted || this.ending.has(c.terminalId) || !this.live().includes(c)) return;
     if (t.state === "finished") {
       const code = t.exit_code == null ? "" : `, code ${t.exit_code}`;
       return this.finish(c, `${t.reason ?? "unknown"}${code}`);
     }
     const log = this.log(c);
     let last: Awaited<ReturnType<Transcript["last"]>>;
-    if (t.status?.state === "done" || t.status?.state === "error") {
-      try {
-        await log.refresh();
-        last = await log.last();
-      } catch (error) {
-        this.warn(`No preview for ${c.terminalId}: ${error}`);
-      }
+    log.follow((error) => this.warn(`Cannot follow usage for ${c.terminalId}: ${error}`));
+    try {
+      await log.refresh();
+      if (t.status?.state === "done" || t.status?.state === "error") last = await log.last();
+    } catch (error) {
+      this.warn(`Cannot read transcript for ${c.terminalId}: ${error}`);
     }
     if (signal.aborted || this.ending.has(c.terminalId) || !this.live().includes(c)) return;
     if (log.model) c.model = log.model;
@@ -227,7 +256,7 @@ export class Supervisor {
     try {
       if (action === "kill") {
         await hc(["kill", "--json", id], signal);
-        this.finish(child, "killed", true);
+        await this.finish(child, "killed", true);
         return "Terminal ended; session and worktree retained.";
       }
       if (!canClose(terminal))
@@ -246,7 +275,7 @@ export class Supervisor {
         if (after.state !== "finished")
           throw new Error(`${id} did not exit. Inspect the pane; no force applied.`);
       }
-      this.finish(child, "closed", true);
+      await this.finish(child, "closed", true);
       await hc(["rm", "--json", id], signal);
       signal.throwIfAborted();
       child.removed = true;

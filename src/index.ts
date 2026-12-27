@@ -32,6 +32,10 @@ function result(value: unknown) {
 async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
   let [op, id] = args.trim().split(/\s+/);
   const registry = s.registry;
+  if (op === "usage") {
+    ctx.ui.notify(await s.usageOverview(), "info");
+    return;
+  }
   if (op === "retry") {
     s.retry();
     return;
@@ -68,8 +72,7 @@ async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
     if (!action) return;
     op = action;
   }
-  if (!id)
-    throw new Error("Use /subagents, /subagents <action> <id>, /subagents widget or /subagents retry.");
+  if (!id) throw new Error("Use /subagents, /subagents <action> <id>, or /subagents usage|widget|retry.");
   if (op === "pause" || op === "resume") {
     s.pause(id, op === "pause");
     ctx.ui.notify(`${id}: ${op === "pause" ? "manual control" : "supervision resumed"}`, "info");
@@ -132,7 +135,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
   pi.on("agent_settled", (e) => current?.settled(success && !e.aborted));
   pi.registerCommand("subagents", {
     description:
-      "Manage Herdr children: [pause|resume|send|model|interrupt|close|kill|events|last|screen ID] or [widget|retry]",
+      "Manage Herdr children: [pause|resume|send|model|interrupt|close|kill|events|last|screen ID] or [usage|widget|retry]",
     async handler(args, ctx) {
       try {
         await command(active(), ctx, args);

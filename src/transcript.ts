@@ -1,6 +1,8 @@
+import { type FSWatcher, watch } from "node:fs";
 import { type FileHandle, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 export function clip(text: string, limit = 1200) {
   const clean = stripVTControlCharacters(text)
@@ -91,20 +93,64 @@ export class Transcript {
   private forkTime = "";
   private rows: Row[] = [];
   private current?: Promise<void>;
+  private dirty = false;
+  private watcher?: FSWatcher;
+  private timer?: ReturnType<typeof setTimeout>;
+  private onEntry?: (entry: SessionEntry, forked: boolean) => void;
   private dir: string;
   private id: string;
   model?: string;
 
-  constructor(dir: string, id: string) {
+  constructor(dir: string, id: string, onEntry?: (entry: SessionEntry, forked: boolean) => void) {
     this.dir = dir;
     this.id = id;
+    this.onEntry = onEntry;
+  }
+
+  /** Usage can arrive without a Herdr transition (cache warming or a grandchild's bill). */
+  follow(warn: (error: unknown) => void) {
+    if (this.watcher) return;
+    try {
+      this.watcher = watch(this.dir, (_event, file) => {
+        if (file && !file.endsWith(`_${this.id}.jsonl`)) return;
+        if (!this.watcher || this.timer) return;
+        this.timer = setTimeout(() => {
+          this.timer = undefined;
+          this.refresh().catch(warn);
+        }, 100);
+      });
+      this.watcher.on("error", (error) => {
+        this.unfollow();
+        warn(error);
+      });
+    } catch (error) {
+      // A new worktree may not have a sessions directory until Pi starts up.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") warn(error);
+    }
+  }
+
+  unfollow() {
+    this.watcher?.close();
+    this.watcher = undefined;
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
 
   refresh() {
-    this.current ??= this.update().finally(() => {
-      this.current = undefined;
-    });
+    if (this.current) this.dirty = true;
+    this.current ??= this.drain();
     return this.current;
+  }
+
+  private async drain() {
+    try {
+      do {
+        this.dirty = false;
+        await this.update();
+      } while (this.dirty);
+    } finally {
+      this.current = undefined;
+    }
   }
 
   private async update() {
@@ -179,6 +225,7 @@ export class Transcript {
     }
     // A fork copies its ancestor entries verbatim, including earlier completion messages.
     if (e.timestamp < this.forkTime) return;
+    this.onEntry?.(e as SessionEntry, !!this.forkTime);
     if (e.type === "model_change") this.model = `${e.provider}/${e.modelId}`;
     if (e.type === "custom" || e.message?.role === "system") return;
     const event = clip(`${e.timestamp?.slice(11, 19)} ${e.id} ${describe(e)}`.replace(/\s+/g, " "), 240);
