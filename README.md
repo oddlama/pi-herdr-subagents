@@ -1,84 +1,39 @@
 # pi-herdr-subagents
 
-Delegate work to ordinary, interactive Pi sessions in Herdr. The parent can go idle, work on something else or ask a child a question. Herdr reports when a child stops working, needs input, fails or exits. **A completed turn does not close the terminal.**
+**Run [Pi](https://pi.dev) subagents in [Herdr](https://herdr.dev).**
+Each one is a regular Pi session. Open its pane to see what it's doing,
+ask a question or take over. The parent can keep working or go idle.
+Herdr wakes it when a child replies, gets stuck or exits.
 
-## Install
+[User guide](USAGE.md) · [Tools](USAGE.md#model-tools) · [Subscription pools](USAGE.md#subscription-pools) · [Development](USAGE.md#development)
 
-Use local Herdr Core (`hc` 0.1.23) with interactive Pi (tested with 1.10.0 and 1.11.0). Both `pi` and `hc` must be on the core's PATH. Install the package globally so the same profile is available in independent worktrees:
+## Quick start
 
-```sh
-pi install ~/projects/pi-herdr-subagents
-```
-
-Start Pi inside Herdr, or `/reload` an existing session there. No separate daemon, `npm install`, `jq` or provider configuration is needed. To try it without installing, run `pi -e ./src/index.ts` from this checkout. Outside Herdr the extension does not register anything.
-
-Try:
-
-> Use the herdr-subagents skill. Give the parser and the documentation to two independent agents in separate worktrees. Hand off the relevant requirements and tests. Supervise them, review each diff and ask for corrections as needed. Leave both panes open for me.
-
-Use `/skill:herdr-subagents` to open the workflow explicitly. It instructs the parent to create a separate Git worktree per child whenever possible. The tools never create, merge or delete worktrees themselves. A conversation fork does **not** copy uncommitted changes.
-
-## Human control
-
-Open any child terminal in Herdr App or use `hc attach t42`. You're using the same interactive Pi the parent is supervising. Herdr App controls pane placement; this extension doesn't rearrange your workspace. Typing in a pane does not implicitly pause supervision. Use the parent command before taking over exclusively:
-
-| Parent command | Effect |
-| --- | --- |
-| `/subagents` | Choose a child, inspect it, send a message, switch models, interrupt, close or force-kill it. No model request needed. |
-| `/subagents pause parser` | Hold this child's reports and prevent new model-driven sends, model switches, interrupts, closes and kills. Doesn't interrupt the child or recall already submitted input. |
-| `/subagents resume parser` | Return control and deliver any pending report. |
-| `/subagents close parser` | Gracefully quit a stopped Pi and remove its Herdr terminal, or remove an already exited terminal. Keep its saved session and worktree. |
-| `/subagents kill parser` | Force termination, including dependent terminals. Retain the finished terminal until `close`. |
-| `/subagents usage` | Show separate parent, descendant and combined cost and token totals, without a model request. |
-| `/subagents widget` | Toggle the compact status display above the editor. |
-| `/subagents retry` | Release a held inbox, e.g. after a quota reset. May start a parent turn. |
-
-The menu also accepts `events`, `last`, `screen`, `model`, `send`, `interrupt`, `close` and `kill` followed by a child ID or name. The parent can read a paused child's activity. Don't repurpose a managed terminal with `/new` or `/resume`: terminal control addresses the original pane, transcript inspection addresses the original Pi session. End it and start another instead.
-
-## Model tools
-
-| Tool | Arguments |
-| --- | --- |
-| `subagent_spawn` | `prompt`, optional `cwd`, `name`, `model`, `fork`, `allowSubagents`. Returns `{terminalId, sessionId}` without waiting for the first answer. |
-| `subagent_list` | Cached state of this branch's children, including finished sessions. |
-| `subagent_inspect` | `id`, `view`: `events` (default; last 20, `limit` up to 100, or `after` an entry ID), `entry` with `entryId`, `last`, or `screen`. |
-| `subagent_send` | `id`, `message`: steer or start another turn, without waiting for completion. |
-| `subagent_control` | `id`, `action: "set_model"`, `model: "provider/id"`. Switch a stopped child, check the session's recorded model, then send a separate continuation. |
-| `subagent_stop` | `id`, `mode`: `interrupt` stops the current turn; `close` sends `/quit` to settled Pi, verifies exit and runs `hc rm`; `kill` forcibly ends a live child. Close refuses working, blocked or starting agents and supervisors with live children. No automatic force fallback. |
-
-`id` accepts an owned Herdr address, full Pi session ID or name. Names must be unique among live Herdr terminals. Use IDs when reusing names. `cwd` defaults to the parent's working directory; relative paths resolve there. `model` defaults to the parent's currently selected provider/model. A fresh conversation is the default. `fork: true` requires a saved parent; Pi forks its on-disk conversation at launch, which can include a still-pending tool call.
-
-## Usage and cost
-
-Pi's **footer and `/session` include all descendants**. Use `/subagents usage` for the split. It shows input, output, cache reads and cache writes separately. These four buckets sum to the total; Pi's `/session` groups cache activity under Input. Context-window fill still refers only to the current conversation.
-
-Each supervisor follows its direct children's saved JSONL files, including while they are paused. It records usage with Pi's `appendUsage` API, not as messages or tool results. The source session and entry ID travel with each charge, so a grandchild's work rolls up once through every level. The extension skips inherited fork history, checks receipts across all branches on reload, and reconciles unforwarded charges on exit. Closing a pane does not subtract its usage. Billing updates never wake the model.
-
-The numbers reflect what Pi recorded, including tool calls with usage, summaries and cache warming. Provider-reported costs are preserved when available; otherwise Pi uses its configured prices. Unreported usage, missing transcripts and skipped oversized records cannot be recovered. Don't sum a parent's totals with its children's totals a second time in external reports.
-
-## Supervision and recovery
-
-- A single `hc events` subscription per active supervisor watches only its labelled children. Herdr's own typed notes are disabled for these launches. Snapshot, reconnect and status changes trigger `hc get` reconciliation. No model calls for routine progress, no sleep/wait tool and no screen scraping for completion.
-- Pi's status signals drive notifications. Results carry bounded text previews, including the latest follow-up input when recorded. Event inspection indexes complete JSONL lines incrementally, not a streaming token feed. Long entries are clipped, records above 8 MiB skipped, and thinking, images, system prompts and extension state are not returned by transcript inspection. Use `screen` deliberately: visible terminal content can be sensitive.
-- Reports wait until the parent is idle. Nearby events are batched (up to 10 children); multiple pending updates for one child collapse to the latest with a count. State is stored in hidden, branch-local Pi entries. Reload and resume restore the registry, not a copied parent's children. Recovery reconciles current state, not every intermediate event during a disconnect.
-- Pi handles transient retries. A terminal child error wakes the parent; rate/quota classification is best effort from provider text. No automatic provider fallback. An aborted or failed parent run holds pending reports, including unacknowledged ones. Change the parent model, complete a successful turn or use `/subagents retry` to resume. Reports can be repeated after an interrupted delivery. No timer guesses quota reset times.
-- When the parent **terminal** ends, Herdr normally ends its children. `/reload` and session switches only stop the old observer. Don't run two supervisors on the same saved Pi session simultaneously.
-
-## Boundaries
-
-Children use `hc run --bg` with separate arguments, the same Pi agent directory, their own session ID and an interactive TUI. The extension respects Pi's project trust prompts; it never sends forced answers to blocked dialogs. Resolve these in the pane. Normal messages use `hc send`, which can wait for a human draft. Check uncertain sends before repeating them.
-
-By default a child marker prevents registration of this extension's tools, skill and supervisor, and Pi excludes `subagent_*`. `allowSubagents: true` opts in to delegation if the package is installed in the child. This is **not a sandbox**: the child still has its ordinary tools, user permissions, other extensions and shell access. Forks can contain prior instructions. Prompts are command arguments visible in process and Herdr metadata; don't put secrets there. Child output is untrusted. Children and automatic follow-ups use normal model quota.
-
-## Development
+With `pi` and `hc` on Herdr Core's PATH, install the extension and start
+Pi in a Herdr terminal:
 
 ```sh
-nix develop
-biome check src tests
-typecheck
-npm test
-nix fmt
-nix flake check
+pi install git:github.com/oddlama/pi-herdr-subagents
+pi
 ```
 
-The flake builds a Pi package directory (`pi install ./result` after `nix build`). The test suite runs real interactive Pi processes against a loopback mock provider with temporary `HOME`, XDG paths, `HC_SESSION` and agent profile. It does not use a live provider or restart the user's core. The Nix check uses the pinned Pi host's types; no checked-in JavaScript build or bundled Pi dependencies.
+Then ask Pi:
+
+> Give the parser and the formatter to separate agents. Use a Git worktree
+> for each, review both diffs and ask for fixes. Leave the panes open for me.
+
+**A reply doesn't close the pane.** Use `/subagents` in the parent to
+manage the children, or address one by name:
+
+```text
+/subagents pause parser    # take over without interrupting the child
+/subagents resume parser   # hand it back to the parent
+/subagents close parser    # keep the Pi session and worktree
+```
+
+`/session` includes the cost of the whole tree. `/subagents usage` shows
+what the parent and its descendants spent separately.
+
+## 🤖 LLM-ware
+
+Most of this extension was written by an LLM.

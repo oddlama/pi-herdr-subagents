@@ -1,14 +1,24 @@
 {
-  "name": "pi-herdr-subagents",
+  "name": "@oddlama/pi-herdr-subagents",
   "version": "0.1.0",
-  "description": "Supervise interactive Pi sessions in Herdr Core",
+  "description": "Run interactive Pi subagents in Herdr. Supervise them from the parent session or take over any pane.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oddlama/pi-herdr-subagents.git"
+  },
+  "homepage": "https://github.com/oddlama/pi-herdr-subagents#readme",
+  "bugs": "https://github.com/oddlama/pi-herdr-subagents/issues",
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-extension",
+    "herdr",
+    "subagents"
   ],
   "type": "module",
   "files": [
     "src",
-    "skills"
+    "skills",
+    "USAGE.md"
   ],
   "pi": {
     "extensions": [

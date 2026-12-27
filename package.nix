@@ -29,7 +29,7 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p $out
-    cp -r package.json src skills README.md $out/
+    cp -r package.json src skills README.md USAGE.md $out/
     runHook postInstall
   '';
 }
