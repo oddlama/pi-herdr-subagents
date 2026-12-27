@@ -164,7 +164,10 @@ export default function herdrSubagents(pi: ExtensionAPI) {
         Type.String({ description: "Independent worktree; default parent cwd. Relative to parent." }),
       ),
       model: Type.Optional(
-        Type.String({ description: "Provider/model-id; defaults to active parent model." }),
+        Type.String({
+          description:
+            "Provider/model-id; defaults to the active parent model. For pi-multi-pass, choose an enabled pool member's provider ID, not the pool name.",
+        }),
       ),
       name: Type.Optional(Type.String({ pattern: "^[a-z0-9_-]{1,32}$", description: "Unique Herdr name." })),
       fork: Type.Optional(Type.Boolean({ description: "Copy parent conversation, not files." })),

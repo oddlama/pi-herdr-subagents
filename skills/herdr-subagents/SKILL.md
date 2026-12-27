@@ -20,6 +20,7 @@ description: Delegate independent work to interactive Pi sessions in Herdr, hand
 ## Hand off
 
 - Call `subagent_spawn` once per independent task with the worktree as `cwd`. Prefer a fresh session; use `fork: true` when the parent conversation is essential. Even on a fork, explicitly identify the child’s role, working directory and task: inherited instructions to delegate are for the parent.
+- With `pi-multi-pass`, select an authorized pool member as `model: "provider/model-id"`, never the pool name. Omitting `model` inherits the parent's current provider/model. Multi-pass routes from membership in the child's cwd; check that worktree's `.pi/multi-pass.json` restrictions. Don't copy private config or assume an untracked allow-list follows a worktree. Prefer fresh sessions for `quota-first` balancing.
 - Include the objective, context, files owned and off-limits, interfaces with other tasks, acceptance tests, commit expectations and reporting format. Ask for evidence (changed paths, commit IDs, commands, results, uncertainties) or a concrete question when stuck. Ask the child to reply normally, not to message the parent through `hc` or delegate further. Only enable `allowSubagents` when explicitly requested.
 
 ## Supervise asynchronously
