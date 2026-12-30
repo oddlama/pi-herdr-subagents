@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { textMessage } from "./herdr.ts";
+import { REPORT } from "./state.ts";
 import { Supervisor } from "./supervisor.ts";
 
 // Keep Pi's flat string enums while preserving their literal types through TypeBox.
@@ -63,7 +64,7 @@ async function command(s: Supervisor, ctx: ExtensionContext, args: string) {
       if (child.state === "working") actions.push("interrupt");
     }
     if (
-      ["done", "error", "usage_limit", "finished"].includes(child.state) ||
+      ["done", "error", "usage_limit", "policy_blocked", "finished"].includes(child.state) ||
       (child.state === "idle" && child.turn > 0)
     )
       actions.push("close");
@@ -129,6 +130,7 @@ export default function herdrSubagents(pi: ExtensionAPI) {
     success = false;
   });
   pi.on("message_end", (e) => {
+    if (e.message.role === "custom" && e.message.customType === REPORT) current?.reportDelivered();
     if (e.message.role === "assistant")
       success = e.message.stopReason !== "error" && e.message.stopReason !== "aborted";
   });

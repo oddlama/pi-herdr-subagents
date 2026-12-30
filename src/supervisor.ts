@@ -10,7 +10,7 @@ import {
   type Terminal,
   watch,
 } from "./herdr.ts";
-import { type Child, observe, REPORT, Registry, recordNotice, STATE } from "./state.ts";
+import { type Child, hasAlert, observe, REPORT, Registry, recordNotice, STATE } from "./state.ts";
 import { clip, type Transcript } from "./transcript.ts";
 import { UsageLedger, usageSummary } from "./usage.ts";
 
@@ -37,7 +37,8 @@ export class Supervisor {
   private actions = new Map<string, AbortController>();
   private ending = new Set<string>();
   private batch?: ReturnType<typeof setTimeout>;
-  private sending?: Map<string, string>;
+  private queued?: Map<string, string>;
+  private delivered = new Map<string, string>();
   private dialog = false;
   private warning?: string;
 
@@ -221,6 +222,12 @@ export class Supervisor {
     if (log.model) c.model = log.model;
     if (observe(c, t, last)) {
       this.registry.save(c);
+      if (!c.paused && hasAlert(c) && this.registry.settings.held) {
+        this.ctx.ui.notify(
+          `Herdr ${c.terminalId}: ${c.state}. Reports held; use /subagents retry when ready.`,
+          "warning",
+        );
+      }
       this.schedule();
     }
     this.render();
@@ -372,17 +379,20 @@ export class Supervisor {
   }
 
   private schedule() {
-    if (this.batch || this.lifetime.signal.aborted || this.sending || this.registry.settings.held) return;
+    if (this.batch || this.lifetime.signal.aborted || this.queued || this.registry.settings.held) return;
     this.batch = setTimeout(() => {
       this.batch = undefined;
-      if (this.dialog || !this.ctx.isIdle()) return;
-      const report = this.registry.report();
+      if (this.dialog) return;
+      const busy = !this.ctx.isIdle();
+      const report = this.registry.report({ alertsOnly: busy, delivered: this.delivered });
       if (!report) return;
-      this.sending = report.keys;
+      this.queued = report.keys;
       try {
+        // A single Pi run can span hours of tool calls. Steering reaches the next
+        // model request after the current tools, without aborting them.
         this.pi.sendMessage(
           { customType: REPORT, content: report.content, display: true },
-          { triggerTurn: true, deliverAs: "followUp" },
+          { triggerTurn: true, deliverAs: busy ? "steer" : "followUp" },
         );
       } catch (error) {
         this.warn(`Notification held: ${error}`);
@@ -391,9 +401,19 @@ export class Supervisor {
     }, 250);
   }
 
+  // Only a delivered report can be acknowledged. Let newer alerts through even
+  // while the parent is still working on a previous report.
+  reportDelivered() {
+    if (!this.queued) return;
+    for (const [id, key] of this.queued) this.delivered.set(id, key);
+    this.queued = undefined;
+    this.schedule();
+  }
+
   settled(success: boolean) {
-    if (success && this.sending) this.registry.acknowledge(this.sending);
-    this.sending = undefined;
+    if (success) this.registry.acknowledge(this.delivered);
+    this.delivered.clear();
+    this.queued = undefined;
     if (!this.registry.children.size) return;
     const held = !success;
     if (this.registry.settings.held !== held) this.registry.configure({ held });
@@ -403,7 +423,7 @@ export class Supervisor {
 
   retry() {
     // A provider can refuse to start a turn at all (e.g. missing credentials).
-    if (this.ctx.isIdle()) this.sending = undefined;
+    if (this.ctx.isIdle()) this.queued = undefined;
     if (this.registry.settings.held) this.registry.configure({ held: false });
     this.render();
     this.schedule();

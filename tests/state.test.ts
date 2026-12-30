@@ -88,6 +88,47 @@ test("permission dialogs, quota and process failure are distinct from a successf
   assert.equal(c.pending?.count, 4);
 });
 
+test("policy errors are actionable without classifying normal replies or forwarding rejected text", () => {
+  const c = child("t3");
+  const text = "Flagged for potential cybersecurity risk. Sensitive details.";
+  assert.ok(observe(c, terminal("done", 1), { ...answer, text }));
+  assert.equal(c.state, "done");
+  const problem = { ...answer, id: "b", stop: "error", text };
+  assert.ok(observe(c, terminal("error", 2), problem));
+  assert.equal(c.state, "policy_blocked");
+  assert.match(c.pending?.text ?? "", /cybersecurity risk/);
+  assert.doesNotMatch(c.pending?.text ?? "", /Sensitive details/);
+  assert.ok(!observe(c, terminal("error", 2), problem));
+  assert.ok(observe(c, terminal("error", 3), { ...problem, text: "Provider finish_reason: content_filter" }));
+  assert.equal(c.state, "policy_blocked");
+});
+
+test("priority reports bypass routine backlogs without repeating in-flight keys or unpausing children", () => {
+  const registry = new Registry("lead", [], () => {});
+  for (let i = 0; i < 15; i++) {
+    const c = child(`t${i}`);
+    observe(c, terminal("done", 1), answer);
+    registry.save(c);
+  }
+  assert.equal(registry.report({ alertsOnly: true }), undefined);
+  const busy = child("t20");
+  observe(busy, terminal("blocked", 0));
+  registry.save(busy);
+  assert.equal(registry.report()?.keys.keys().next().value, "t20");
+  const first = registry.report({ alertsOnly: true });
+  assert.ok(first);
+  assert.deepEqual([...first.keys.keys()], ["t20"]);
+  const remaining = () => registry.report({ alertsOnly: true, delivered: first.keys });
+  assert.equal(remaining(), undefined);
+  observe(busy, terminal("error", 1));
+  assert.deepEqual([...(remaining()?.keys.keys() ?? [])], ["t20"]);
+  busy.paused = true;
+  assert.equal(remaining(), undefined);
+  busy.paused = false;
+  registry.configure({ held: true });
+  assert.equal(remaining(), undefined);
+});
+
 test("inbox survives reload, never leaks into forks, batches reports and preserves newer notices during delivery", () => {
   const entries: { type: string; customType: string; data: unknown }[] = [];
   const restore = (owner = "lead") =>

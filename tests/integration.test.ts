@@ -6,6 +6,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -315,6 +316,60 @@ test("real interactive Pi and hc: fork, wake, inspect, send, hold during quota, 
     }
     throw error;
   }
+});
+
+test("a policy block reaches a busy parent during an earlier report, before the next tool turn", {
+  timeout: 30000,
+}, async (t) => {
+  const busy = Promise.withResolvers<ServerResponse>();
+  let step = 0;
+  const { waitFor } = await startPi(t, ({ isParent, input, messages, res, call }) => {
+    if (!isParent) {
+      if (input.includes("first task")) return respond(res, "first result");
+      assert.match(input, /second task/);
+      void busy.promise.then(() => {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: { message: "Request flagged for potential cybersecurity risk. Private diagnostic." },
+          }),
+        );
+      });
+      return;
+    }
+    switch (++step) {
+      case 1:
+        return call("spawn", { name: "first", prompt: "first task" });
+      case 2:
+        return respond(res, "resting");
+      case 3:
+        assert.match(input, /first result/);
+        return call("spawn", { name: "second", prompt: "second task" });
+      case 4:
+        assert.match(input, /terminalId/);
+        return busy.resolve(res);
+      case 5:
+        assert.match(input, /second\] Provider blocked the request \(cybersecurity risk\)/);
+        assert.doesNotMatch(input, /Private diagnostic|first result/);
+        return call("list", { ids: ["second"] });
+      case 6:
+        assert.match(input, /second policy_blocked/);
+        assert.equal(
+          messages.filter((m) => JSON.stringify(m).includes("Provider blocked the request")).length,
+          1,
+        );
+        return respond(res, "parent saw blocker");
+      default:
+        throw new Error(`Unexpected alert: ${input}`);
+    }
+  });
+  await waitFor('"state":"policy_blocked"');
+  // Hold the provider stream open across the 250ms batching window. The parent
+  // never settles between spawning the second child and its next tool call.
+  await delay(500);
+  respond(await busy.promise, "", "subagent_list", { mode: "ids" });
+  await waitFor("parent saw blocker");
+  assert.equal(step, 6);
 });
 
 test("native session totals include a paused grandchild exactly once, even after closing both panes", {
